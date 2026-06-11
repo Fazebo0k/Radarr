@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Defense Network | Radar Interface</title>
+
+    <link rel="icon" href="data:,">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.6/mqtt.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
+
+        :root {
+            --bg-color: #03050a;
+            --glass-bg: rgba(13, 17, 28, 0.6);
+            --glass-border: rgba(255, 255, 255, 0.08);
+            --glass-highlight: rgba(255, 255, 255, 0.15);
+            --neon-green: #00ff66;
+            --neon-red: #ff3366;
+            --neon-orange: #ffaa00;
+            --text-main: #e0e5ff;
+            --text-muted: #8b9bb4;
+            --font-sans: 'Inter', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        @keyframes gradient-pan {
+            0% {
+                background-position: 0% 50%;
+            }
+
+            50% {
+                background-position: 100% 50%;
+            }
+
+            100% {
+                background-position: 0% 50%;
+            }
+        }
+
+        body {
+            background-color: var(--bg-color);
+            background-image: radial-gradient(circle at 15% 50%, rgba(0, 255, 102, 0.03), transparent 25%),
+                radial-gradient(circle at 85% 30%, rgba(255, 51, 102, 0.03), transparent 25%);
+            background-size: 200% 200%;
+            animation: gradient-pan 15s ease infinite;
+            color: var(--text-main);
+            font-family: var(--font-sans);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+
+        /* SETTINGS MENU (TOP LEFT) */
+        .settings-container {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+        }
+
+        .settings-btn {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+            width: 44px;
+            height: 44px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            color: var(--text-main);
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+        }
+
+        .settings-btn:hover {
+            border-color: var(--neon-green);
+            color: var(--neon-green);
+            box-shadow: 0 0 15px rgba(0, 255, 102, 0.2);
+            transform: rotate(90deg);
+        }
+
+        .settings-btn svg {
+            width: 24px;
+            height: 24px;
+            fill: currentColor;
+        }
+
+        .settings-panel {
+            position: absolute;
+            top: 55px;
+            left: 0;
+            background: var(--glass-bg);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 20px;
+            width: 260px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(-10px);
+            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.6);
+        }
+
+        .settings-panel.open {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateY(0);
+        }
+
+        .settings-header {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            border-bottom: 1px solid var(--glass-border);
+            padding-bottom: 10px;
+            margin-bottom: 5px;
+        }
+
+        .setting-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.85rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* NEON TOGGLE SWITCHES */
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 44px;
+            height: 22px;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(255, 255, 255, 0.05);
+            transition: 0.4s;
+            border-radius: 22px;
+            border: 1px solid var(--glass-border);
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 14px;
+            width: 14px;
+            left: 3px;
+            bottom: 3px;
+            background-color: var(--text-muted);
+            transition: 0.4s;
+            border-radius: 50%;
+        }
+
+        input:checked+.slider {
+            background-color: rgba(0, 255, 102, 0.15);
+            border-color: var(--neon-green);
+        }
+
+        input:checked+.slider:before {
+            transform: translateX(22px);
+            background-color: var(--neon-green);
+            box-shadow: 0 0 10px var(--neon-green);
+        }
+
+        /* BENTO GRID LAYOUT */
+        .bento-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+            max-width: 1000px;
+            width: 100%;
+            opacity: 0;
+            transform: translateY(20px);
+            animation: fade-in-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            padding-top: 20px;
+        }
+
+        @keyframes fade-in-up {
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* GLASSMORPHISM CARDS */
+        .bento-card {
+            background: var(--glass-bg);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 24px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+            transition: transform 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, opacity 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .bento-card.hidden {
+            display: none !important;
+        }
+
+        .bento-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+
+        .bento-card:hover {
+            transform: translateY(-4px);
+            border-color: var(--glass-highlight);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        }
+
+        .bento-card:hover::before {
+            opacity: 1;
+        }
+
+        /* GRID PLACEMENTS */
+        .card-header {
+            grid-column: span 3;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 30px;
+        }
+
+        .card-radar {
+            grid-column: span 2;
+            grid-row: span 3;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            aspect-ratio: 2 / 1;
+        }
+
+        /* DESKTOP ONLY: Centered radar when data is hidden */
+        @media (min-width: 769px) {
+            .card-radar.centered-mode {
+                grid-column: span 3;
+                grid-row: span 1;
+            }
+        }
+
+        .card-data {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: flex-start;
+        }
+
+        .card-controls {
+            grid-column: span 3;
+            display: flex;
+            gap: 15px;
+        }
+
+        /* TYPOGRAPHY & ELEMENTS */
+        h1 {
+            font-size: 1.25rem;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        h1::before {
+            content: '';
+            display: inline-block;
+            width: 8px;
+            height: 24px;
+            background: var(--neon-green);
+            border-radius: 4px;
+            box-shadow: 0 0 10px rgba(0, 255, 102, 0.5);
+        }
+
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 16px;
+            border-radius: 50px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            background: rgba(255, 51, 102, 0.05);
+            color: var(--neon-red);
+            border: 1px solid rgba(255, 51, 102, 0.3);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.3s ease;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--neon-red);
+            box-shadow: 0 0 8px var(--neon-red);
+        }
+
+        .status-badge.connected {
+            background: rgba(0, 255, 102, 0.05);
+            color: var(--neon-green);
+            border-color: rgba(0, 255, 102, 0.3);
+        }
+
+        .status-badge.connected .status-dot {
+            background-color: var(--neon-green);
+            box-shadow: 0 0 8px var(--neon-green);
+            animation: pulse-green 2s infinite;
+        }
+
+        @keyframes pulse-green {
+            0% {
+                box-shadow: 0 0 0 0 rgba(0, 255, 102, 0.4);
+            }
+
+            70% {
+                box-shadow: 0 0 0 10px rgba(0, 255, 102, 0);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(0, 255, 102, 0);
+            }
+        }
+
+        .radar-header {
+            position: absolute;
+            top: 20px;
+            left: 24px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            z-index: 10;
+        }
+
+        /* ZOOM UI CONTROLS */
+        .zoom-controls {
+            position: absolute;
+            top: 15px;
+            right: 20px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.4);
+            padding: 6px;
+            border-radius: 12px;
+            border: 1px solid var(--glass-border);
+            backdrop-filter: blur(8px);
+        }
+
+        .zoom-btn {
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            border-radius: 8px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.2rem;
+            font-weight: bold;
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-main);
+            border: 1px solid transparent;
+            transition: all 0.2s ease;
+            flex: none;
+            /* override main button flex setting */
+        }
+
+        .zoom-btn::before {
+            display: none;
+        }
+
+        /* Hide the decorative dot from normal buttons */
+
+        .zoom-btn:hover {
+            background: rgba(255, 255, 255, 0.15);
+            border-color: var(--glass-highlight);
+            transform: translateY(0);
+            /* Disable normal button hover lift */
+        }
+
+        .zoom-btn:active {
+            transform: scale(0.9);
+        }
+
+        .zoom-level {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            font-size: 0.9rem;
+            min-width: 35px;
+            text-align: center;
+            color: var(--neon-green);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .data-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 8px;
+        }
+
+        .data-value {
+            font-size: 2rem;
+            font-weight: 700;
+            font-family: var(--font-mono);
+            color: #fff;
+            text-shadow: 0 0 15px rgba(255, 255, 255, 0.2);
+        }
+
+        button {
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-main);
+            border: 1px solid var(--glass-border);
+            padding: 16px 24px;
+            border-radius: 16px;
+            font-size: 0.9rem;
+            font-family: var(--font-sans);
+            font-weight: 600;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+        }
+
+        button::before {
+            content: '';
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: transparent;
+            transition: all 0.2s ease;
+        }
+
+        button:hover:not(:disabled):not(.zoom-btn) {
+            background: rgba(255, 255, 255, 0.08);
+            transform: translateY(-2px);
+        }
+
+        button:active:not(:disabled):not(.zoom-btn) {
+            transform: translateY(0) scale(0.98);
+        }
+
+        #btn-auto.active {
+            background: rgba(0, 255, 102, 0.05);
+            border-color: rgba(0, 255, 102, 0.3);
+            color: var(--neon-green);
+        }
+
+        #btn-auto.active::before {
+            background: var(--neon-green);
+            box-shadow: 0 0 8px var(--neon-green);
+        }
+
+        #btn-manual.active {
+            background: rgba(255, 170, 0, 0.05);
+            border-color: rgba(255, 170, 0, 0.3);
+            color: var(--neon-orange);
+        }
+
+        #btn-manual.active::before {
+            background: var(--neon-orange);
+            box-shadow: 0 0 8px var(--neon-orange);
+        }
+
+        #btn-fire {
+            border-color: rgba(255, 51, 102, 0.3);
+            color: var(--neon-red);
+            background: rgba(255, 51, 102, 0.05);
+        }
+
+        #btn-fire::before {
+            display: none;
+        }
+
+        #btn-fire:active:not(:disabled) {
+            background: var(--neon-red);
+            color: #fff;
+            box-shadow: 0 0 30px rgba(255, 51, 102, 0.6);
+        }
+
+        #btn-fire:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+            border-color: var(--glass-border);
+            color: var(--text-muted);
+            background: transparent;
+            transform: none;
+        }
+
+        /* RESPONSIVE DESIGN (MOBILE ADAPTATION) */
+        @media (max-width: 768px) {
+            .bento-grid {
+                grid-template-columns: 1fr;
+                padding-top: 70px;
+                gap: 15px;
+            }
+
+            .card-header {
+                flex-direction: column;
+                gap: 15px;
+                text-align: center;
+                padding: 20px;
+            }
+
+            .card-header,
+            .card-radar,
+            .card-controls {
+                grid-column: span 1;
+            }
+
+            .card-radar {
+                grid-row: span 1;
+                aspect-ratio: 1.5 / 1;
+            }
+
+            .card-data {
+                align-items: center;
+                text-align: center;
+            }
+
+            .card-controls {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="settings-container">
+        <div class="settings-btn" onclick="toggleSettings()">
+            <svg viewBox="0 0 24 24">
+                <path
+                    d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z" />
+            </svg>
+        </div>
+        <div class="settings-panel" id="settingsPanel">
+            <div class="settings-header">UI Telemetry</div>
+            <div class="setting-item">
+                <span>Target X-Axis</span>
+                <label class="switch">
+                    <input type="checkbox" checked onchange="toggleCard('card-x', this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="setting-item">
+                <span>Target Y-Axis</span>
+                <label class="switch">
+                    <input type="checkbox" checked onchange="toggleCard('card-y', this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="setting-item">
+                <span>Distance</span>
+                <label class="switch">
+                    <input type="checkbox" checked onchange="toggleCard('card-dist', this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <div class="bento-grid">
+        <div class="bento-card card-header">
+            <h1>Defense Network</h1>
+            <div id="connectionStatus" class="status-badge">
+                <div class="status-dot"></div>
+                <span>Awaiting Uplink...</span>
+            </div>
+        </div>
+
+        <div class="bento-card card-radar">
+            <div class="radar-header">Live Scan Feed</div>
+
+            <div class="zoom-controls">
+                <button class="zoom-btn" onclick="adjustZoom(-1)">-</button>
+                <div class="zoom-level" id="zoomDisplay">1X</div>
+                <button class="zoom-btn" onclick="adjustZoom(1)">+</button>
+            </div>
+
+            <canvas id="radarCanvas"></canvas>
+        </div>
+
+        <div class="bento-card card-data" id="card-x">
+            <div class="data-label">Target X-Axis</div>
+            <div class="data-value" id="val-x">--</div>
+        </div>
+        <div class="bento-card card-data" id="card-y">
+            <div class="data-label">Target Y-Axis</div>
+            <div class="data-value" id="val-y">--</div>
+        </div>
+        <div class="bento-card card-data" id="card-dist">
+            <div class="data-label">Distance to Target</div>
+            <div class="data-value" id="val-dist">--</div>
+        </div>
+
+        <div class="bento-card card-controls">
+            <button id="btn-auto" class="active" onclick="setMode('auto')">Auto Engage</button>
+            <button id="btn-manual" onclick="setMode('manual')">Manual Override</button>
+            <button id="btn-fire" disabled onmousedown="triggerFire(true)" onmouseup="triggerFire(false)"
+                onmouseleave="triggerFire(false)" ontouchstart="triggerFire(true)" ontouchend="triggerFire(false)">
+                Fire Laser
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 0. GLOBAL DOM CACHING, SETTINGS & ZOOM
+        // ==========================================
+        const radarCard = document.querySelector('.card-radar');
+
+        let currentZoom = 1;
+        const maxZoom = 5;
+
+        function adjustZoom(delta) {
+            currentZoom = Math.max(1, Math.min(maxZoom, currentZoom + delta));
+            document.getElementById('zoomDisplay').innerText = currentZoom + 'X';
+        }
+
+        function toggleSettings() {
+            document.getElementById('settingsPanel').classList.toggle('open');
+        }
+
+        document.addEventListener('click', function (event) {
+            const container = document.querySelector('.settings-container');
+            if (!container.contains(event.target)) {
+                document.getElementById('settingsPanel').classList.remove('open');
+            }
+        });
+
+        function toggleCard(cardId, isVisible) {
+            const card = document.getElementById(cardId);
+
+            if (isVisible) {
+                card.classList.remove('hidden');
+            } else {
+                card.classList.add('hidden');
+            }
+
+            const xHidden = document.getElementById('card-x').classList.contains('hidden');
+            const yHidden = document.getElementById('card-y').classList.contains('hidden');
+            const distHidden = document.getElementById('card-dist').classList.contains('hidden');
+
+            if (xHidden && yHidden && distHidden) {
+                radarCard.classList.add('centered-mode');
+            } else {
+                radarCard.classList.remove('centered-mode');
+            }
+
+            setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+        }
+
+        // ==========================================
+        // 1. RADAR DISPLAY & DYNAMIC CANVAS LOGIC
+        // ==========================================
+        const canvas = document.getElementById('radarCanvas');
+        const ctx = canvas.getContext('2d');
+        let width, height, originX, originY, maxRadius;
+        const MAX_RADAR_DIST_CM = 200;
+
+        let targets = [];
+
+        function resizeCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+
+            width = rect.width;
+            height = rect.height;
+            originX = width / 2;
+            originY = height;
+            maxRadius = Math.min(width * 0.48, height * 0.95);
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        setTimeout(resizeCanvas, 50);
+
+        function addTarget(x, y, dist) {
+            // Save RAW physical coordinates instead of mapping to pixels immediately.
+            // This allows us to re-calculate their position dynamically when the user zooms in/out.
+            targets.push({ rawX: x, rawY: y, timestamp: Date.now(), dist: dist });
+
+            document.getElementById('val-x').innerText = x.toFixed(1) + ' cm';
+            document.getElementById('val-y').innerText = y.toFixed(1) + ' cm';
+            document.getElementById('val-dist').innerText = dist.toFixed(1) + ' cm';
+        }
+
+        function drawRadar() {
+            ctx.clearRect(0, 0, width, height);
+
+            ctx.strokeStyle = 'rgba(0, 255, 102, 0.15)';
+            ctx.lineWidth = 1;
+
+            // Standard Background Arcs
+            for (let i = 1; i <= 4; i++) {
+                ctx.beginPath();
+                ctx.arc(originX, originY, maxRadius * (i / 4), Math.PI, 2 * Math.PI);
+                ctx.stroke();
+            }
+
+            // Grid Lines
+            for (let angle = 0; angle <= 180; angle += 45) {
+                let rad = angle * (Math.PI / 180);
+                ctx.beginPath();
+                ctx.moveTo(originX, originY);
+                ctx.lineTo(originX - Math.cos(rad) * maxRadius, originY - Math.sin(rad) * maxRadius);
+                ctx.stroke();
+            }
+
+            // Baseline
+            ctx.beginPath();
+            ctx.moveTo(originX - maxRadius, originY);
+            ctx.lineTo(originX + maxRadius, originY);
+            ctx.strokeStyle = 'rgba(0, 255, 102, 0.4)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Oscillating Sweep Logic
+            let speed = 20;
+            let time = Date.now() / speed;
+            let cycle = time % 360;
+            let isSweepingRight = cycle < 180;
+
+            let sweepAngle = isSweepingRight ? cycle : 360 - cycle;
+            let currentAngle = sweepAngle * (Math.PI / 180);
+
+            // Sweep Trail
+            let trailLength = 15;
+            let trailWidth = 0.04;
+
+            for (let i = 0; i < trailLength; i++) {
+                let opacity = 0.25 * (1 - (i / trailLength));
+                ctx.beginPath();
+                ctx.moveTo(originX, originY);
+
+                let step1 = currentAngle + (isSweepingRight ? -i * trailWidth : i * trailWidth);
+                let step2 = currentAngle + (isSweepingRight ? -(i + 1) * trailWidth : (i + 1) * trailWidth);
+
+                let startArc = Math.min(step1, step2) + Math.PI;
+                let endArc = Math.max(step1, step2) + Math.PI;
+
+                startArc = Math.max(Math.PI, Math.min(2 * Math.PI, startArc));
+                endArc = Math.max(Math.PI, Math.min(2 * Math.PI, endArc));
+
+                if (startArc !== endArc) {
+                    ctx.arc(originX, originY, maxRadius, startArc, endArc, false);
+                    ctx.fillStyle = `rgba(0, 255, 102, ${opacity})`;
+                    ctx.fill();
+                }
+            }
+
+            // Leading Sweep Line
+            ctx.beginPath();
+            ctx.moveTo(originX, originY);
+            ctx.lineTo(originX - Math.cos(currentAngle) * maxRadius, originY - Math.sin(currentAngle) * maxRadius);
+            ctx.strokeStyle = '#00ff66';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // ==========================================
+            // DYNAMIC RENDERING & CLIPPING MASK
+            // ==========================================
+
+            // Apply a clipping mask to prevent heavily zoomed-in targets from rendering outside the radar border
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(originX, originY, maxRadius, Math.PI, 2 * Math.PI);
+            ctx.clip();
+
+            // Calculate the dynamic scale multiplier based on the active zoom level
+            const dynamicScale = (maxRadius * currentZoom) / MAX_RADAR_DIST_CM;
+            const currentTime = Date.now();
+            targets = targets.filter(t => currentTime - t.timestamp < 3000);
+
+            targets.forEach(t => {
+                let life = 1 - ((currentTime - t.timestamp) / 3000);
+
+                // Map the RAW coordinates dynamically based on the current zoom level
+                let pxX = originX + (t.rawX * dynamicScale);
+                let pxY = originY - (t.rawY * dynamicScale);
+
+                ctx.beginPath();
+                ctx.arc(pxX, pxY, 6 + (Math.sin(currentTime / 100) * 3), 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(255, 51, 102, ${life * 0.8})`;
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.arc(pxX, pxY, 3, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(255, 255, 255, ${life})`;
+                ctx.fill();
+            });
+
+            ctx.restore(); // Remove clipping mask
+
+            requestAnimationFrame(drawRadar);
+        }
+        drawRadar();
+
+        // ==========================================
+        // 2. SECURE MQTT (WSS) & FAILOVER LOGIC
+        // ==========================================
+        const statusEl = document.getElementById('connectionStatus');
+        const statusText = statusEl.querySelector('span');
+        const clientId = 'RadarDash_' + Math.random().toString(16).substr(2, 8);
+
+        const brokers = [
+            'wss://broker.hivemq.com:8884/mqtt',
+            'wss://broker.emqx.io:8084/mqtt'
+        ];
+
+        let currentBrokerIndex = 0;
+        let mqttClient;
+        const topicTarget = 'defense/target/location';
+        const topicCommand = 'defense/command/action';
+
+        function connectMQTT() {
+            const brokerUrl = brokers[currentBrokerIndex];
+            mqttClient = mqtt.connect(brokerUrl, { clientId: clientId });
+
+            mqttClient.on('connect', () => {
+                statusText.innerText = `Uplink Secure (${brokerUrl.includes('hivemq') ? 'HiveMQ' : 'EMQX'})`;
+                statusEl.classList.add('connected');
+                mqttClient.subscribe(topicTarget);
+            });
+
+            mqttClient.on('message', (topic, message) => {
+                try {
+                    if (topic === topicTarget) {
+                        const data = JSON.parse(message.toString());
+                        if (data.x !== undefined && data.y !== undefined) {
+                            addTarget(data.x, data.y, data.dist);
+                        }
+                    }
+                } catch (e) {
+                    console.error("Failed to parse MQTT packet", e);
+                }
+            });
+
+            mqttClient.on('offline', () => {
+                statusText.innerText = 'Uplink Lost - Rerouting...';
+                statusEl.classList.remove('connected');
+                mqttClient.end();
+
+                currentBrokerIndex = (currentBrokerIndex + 1) % brokers.length;
+                setTimeout(connectMQTT, 2000);
+            });
+        }
+
+        connectMQTT();
+
+        // ==========================================
+        // 3. COMMAND CENTER CONTROLS
+        // ==========================================
+        let currentMode = 'auto';
+        let isCurrentlyFiring = false;
+
+        function setMode(mode) {
+            currentMode = mode;
+
+            document.getElementById('btn-auto').classList.toggle('active', mode === 'auto');
+            document.getElementById('btn-manual').classList.toggle('active', mode === 'manual');
+
+            document.getElementById('btn-fire').disabled = (mode === 'auto');
+
+            if (mqttClient && mqttClient.connected) {
+                const payload = JSON.stringify({ mode: mode });
+                mqttClient.publish(topicCommand, payload);
+            }
+        }
+
+        function triggerFire(fireState) {
+            if (currentMode !== 'manual') return;
+
+            if (fireState === isCurrentlyFiring) return;
+            isCurrentlyFiring = fireState;
+
+            if (mqttClient && mqttClient.connected) {
+                const payload = JSON.stringify({ fire: fireState });
+                mqttClient.publish(topicCommand, payload);
+            }
+        }
+    </script>
+</body>
+
+</html>
